@@ -1,0 +1,281 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // --- Validation Helpers ---
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 64));
+    }
+
+    function isValidSentenceList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (
+          arr[0] is map
+          && arr[0].keys().hasAll(['id', 'german', 'banglaNote', 'wordIds', 'createdAt'])
+          && arr[0].keys().hasOnly(['id', 'german', 'banglaNote', 'wordIds', 'createdAt'])
+          && arr[0].id is string
+          && arr[0].id.size() >= 1
+          && arr[0].id.size() <= 64
+          && arr[0].german is string
+          && arr[0].german.size() >= 1
+          && arr[0].german.size() <= 280
+          && arr[0].banglaNote is string
+          && arr[0].banglaNote.size() <= 280
+          && arr[0].wordIds is list
+          && arr[0].wordIds.size() <= 20
+          && arr[0].createdAt is number
+        ));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'slot',
+          'displayName',
+          'avatarColor',
+          'dailyGoal',
+          'dailyOffset',
+          'knownWordIds',
+          'reviewWordIds',
+          'favoriteWordIds',
+          'smartReviewMap',
+          'xp',
+          'unlockedBadgeIds',
+          'customSentences',
+          'dailyChallengeDates',
+          'xpByDate',
+          'soundEnabled',
+          'dailyCompletedDates',
+          'dailyProgressByDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'slot',
+          'displayName',
+          'avatarColor',
+          'dailyGoal',
+          'dailyOffset',
+          'knownWordIds',
+          'reviewWordIds',
+          'favoriteWordIds',
+          'smartReviewMap',
+          'xp',
+          'unlockedBadgeIds',
+          'customSentences',
+          'dailyChallengeDates',
+          'xpByDate',
+          'soundEnabled',
+          'dailyCompletedDates',
+          'dailyProgressByDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.slot in ['user1', 'user2']
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 50
+        && data.avatarColor is string
+        && data.avatarColor.size() >= 4
+        && data.avatarColor.size() <= 20
+        && data.dailyGoal is int
+        && data.dailyGoal >= 10
+        && data.dailyGoal <= 20
+        && data.dailyOffset is int
+        && data.dailyOffset >= 0
+        && data.dailyOffset <= 5000
+        && isValidStringList(data.knownWordIds, 2000)
+        && isValidStringList(data.reviewWordIds, 2000)
+        && isValidStringList(data.favoriteWordIds, 2000)
+        && data.smartReviewMap is map
+        && data.smartReviewMap.size() <= 2000
+        && data.xp is int
+        && data.xp >= 0
+        && data.xp <= 1000000
+        && isValidStringList(data.unlockedBadgeIds, 50)
+        && isValidSentenceList(data.customSentences, 500)
+        && isValidStringList(data.dailyChallengeDates, 730)
+        && data.xpByDate is map
+        && data.xpByDate.size() <= 730
+        && data.soundEnabled is bool
+        && isValidStringList(data.dailyCompletedDates, 730)
+        && data.dailyProgressByDate is map
+        && data.dailyProgressByDate.size() <= 730
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizResult(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'date',
+          'timestamp',
+          'mode',
+          'score',
+          'total',
+          'kapitelFilter',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'date',
+          'timestamp',
+          'mode',
+          'score',
+          'total',
+          'kapitelFilter',
+          'createdAt'
+        ])
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.ownerUid == userId
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.timestamp is number
+        && data.timestamp > 0
+        && data.mode in ['mixed', 'de-to-bn', 'bn-to-de', 'article', 'fill-blank', 'daily-challenge']
+        && data.score is int
+        && data.total is int
+        && data.total >= 1
+        && data.total <= 50
+        && data.score >= 0
+        && data.score <= data.total
+        && data.kapitelFilter is string
+        && data.kapitelFilter.size() >= 1
+        && data.kapitelFilter.size() <= 8
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'slot',
+            'displayName',
+            'avatarColor',
+            'dailyGoal',
+            'soundEnabled',
+            'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'dailyOffset',
+            'knownWordIds',
+            'reviewWordIds',
+            'favoriteWordIds',
+            'smartReviewMap',
+            'xp',
+            'unlockedBadgeIds',
+            'customSentences',
+            'dailyChallengeDates',
+            'xpByDate',
+            'dailyCompletedDates',
+            'dailyProgressByDate',
+            'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'slot',
+            'displayName',
+            'avatarColor',
+            'dailyGoal',
+            'dailyOffset',
+            'knownWordIds',
+            'reviewWordIds',
+            'favoriteWordIds',
+            'smartReviewMap',
+            'xp',
+            'unlockedBadgeIds',
+            'customSentences',
+            'dailyChallengeDates',
+            'xpByDate',
+            'soundEnabled',
+            'dailyCompletedDates',
+            'dailyProgressByDate',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /quizResults/{resultId} {
+        allow get: if isValidId(userId)
+          && isValidId(resultId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(resultId)
+          && isOwner(userId)
+          && isValidQuizResult(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+
+        // Quiz results are immutable audit records once created (can be deleted on reset)
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidId(resultId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == request.auth.uid;
+      }
+    }
+  }
+}

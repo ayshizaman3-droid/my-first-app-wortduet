@@ -1,0 +1,6 @@
+{
+  "name": "WortDuet — German A2 Deutsch-Bangla",
+  "description": "Daily German A2 vocabulary, flashcards, mini quizzes, and streaks for two friends from Netzwerk Neu A2 Deutsch-Bangla.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
